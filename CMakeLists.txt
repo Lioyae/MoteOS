@@ -24,3 +24,9 @@ host(max MOTE_QUEUE=255 MOTE_SLOTS=16)
 host(min MOTE_QUEUE=1 MOTE_SLOTS=1)
 host(no_mail MOTE_MAIL=0)
 host(tickless MOTE_TICKLESS=1)
+
+
+add_executable(clock_model tests/clock/model.c moteos/port/mote_port.c moteos/src/mote.c)
+target_include_directories(clock_model PRIVATE tests/clock moteos/include moteos/port)
+target_compile_definitions(clock_model PRIVATE MOTE_HZ=1000000u MOTE_TICKLESS=1)
+add_test(NAME clock_model COMMAND clock_model)
