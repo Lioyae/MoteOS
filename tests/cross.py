@@ -78,10 +78,11 @@ def vendor(prefix, flags, paths, name):
 
 
 def reject_config():
+    strict = [f for f in common if f != "-fstack-usage"]
     for macros in ([], ["-DMOTE_HZ=0"], ["-DMOTE_HZ=1234567"],
                    ["-DMOTE_HZ=48000000", "-DMOTE_MIN_CYCLES=48001"],
                    ["-DMOTE_HZ=48000000", "-DMOTE_VECTOR_ENABLE=2"]):
-        cmd = [arm + "gcc", *common, *boards[0][2], "-Imoteos/port/cm0plus", *macros, "-fsyntax-only", port]
+        cmd = [arm + "gcc", *strict, *boards[0][2], "-Imoteos/port/cm0plus", *macros, "-fsyntax-only", port]
         result = subprocess.run(cmd, capture_output=True)
         if not result.returncode or b"#error" not in result.stderr:
             raise RuntimeError("invalid configuration " + str(macros))

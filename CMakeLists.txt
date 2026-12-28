@@ -22,6 +22,9 @@ function(host name)
 endfunction()
 
 host(default)
+add_executable(blink examples/host/main.c)
+target_link_libraries(blink PRIVATE mote_default)
+add_test(NAME blink COMMAND blink)
 host(checked MOTE_ASSERT=1)
 host(max MOTE_QUEUE=255 MOTE_SLOTS=16)
 host(min MOTE_QUEUE=1 MOTE_SLOTS=1)
@@ -45,7 +48,6 @@ reject(slots_over MOTE_SLOTS=17)
 reject(invalid_mail MOTE_MAIL=2)
 reject(invalid_tickless MOTE_TICKLESS=2)
 
-
 add_executable(clock_48mhz tests/clock/model.c moteos/port/mote_port.c moteos/src/mote.c)
 target_include_directories(clock_48mhz PRIVATE tests/clock moteos/include moteos/port)
 target_compile_definitions(clock_48mhz PRIVATE MOTE_HZ=48000000u MOTE_TICKLESS=1)
@@ -55,3 +57,11 @@ add_executable(clock_model tests/clock/model.c moteos/port/mote_port.c moteos/sr
 target_include_directories(clock_model PRIVATE tests/clock moteos/include moteos/port)
 target_compile_definitions(clock_model PRIVATE MOTE_HZ=1000000u MOTE_TICKLESS=1)
 add_test(NAME clock_model COMMAND clock_model)
+
+
+# 一个入口完成构建和回归。故意失败的编译只由 CTest 驱动。
+add_custom_target(check
+  COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
+  DEPENDS abi_model blink test_default test_checked test_min test_max
+          test_no_mail test_tickless test_small clock_model clock_48mhz
+  USES_TERMINAL)
