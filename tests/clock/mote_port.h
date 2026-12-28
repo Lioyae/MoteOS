@@ -1,5 +1,9 @@
 #include <stdint.h>
+#if MOTE_HZ == 48000000u
+#define MOTE_MAX_CYCLES 16777216u
+#else
 #define MOTE_MAX_CYCLES 349999u
+#endif
 #define MOTE_VECTOR
 uint32_t irq_save(void);
 void irq_restore(uint32_t key);

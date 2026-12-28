@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include "mote_hal.h"
+#include "mote_port.h"
 
 mote_host_t mote_host;
 

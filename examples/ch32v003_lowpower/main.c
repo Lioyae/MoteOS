@@ -1,66 +1,36 @@
-/*
- * MoteOS - CH32V003 low-power current measurement example.
- *
- * Purpose:
- *   Measure board current with minimum application noise:
- *   - boot print once on USART1 TX PD5
- *   - diagnostic default: pulse the active-low PC0 LED at every wake
- *   - clean mode: turn PC0 LED off, then put PC0 into analog input
- *   - disable USART1 and put PD5/PD6 into analog input after the boot print
- *   - run tickless MoteOS with one long-period wake event
- *
- * Required project-wide MoteOS config:
- *   MOTE_TICKLESS=1
- *   MOTE_PORT_HCLK_HZ=48000000u
- */
-
-#include "mote.h"
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "mote_storage.h"
+#include "mote_systick.h"
 #include "ch32v00x.h"
 
+static mote_t os;
 #if !MOTE_TICKLESS
 #error "This low-power example requires project-wide MOTE_TICKLESS=1."
 #endif
 
-#if MOTE_PORT_HCLK_HZ != 48000000u
-#error "This example expects MOTE_PORT_HCLK_HZ=48000000u for CH32V003 at 48MHz."
+#if MOTE_HZ != 48000000u
+#error "This example expects MOTE_HZ=48000000u for CH32V003 at 48MHz."
 #endif
 
-#ifndef STAGE16_WAKE_PERIOD_MS
-#define STAGE16_WAKE_PERIOD_MS 2000u
+#ifndef DEMO_WAKE_PERIOD_MS
+#define DEMO_WAKE_PERIOD_MS 2000u
 #endif
 
-/* Set to 0 for the cleanest current measurement.
- * Default 1 gives a short PC1 pulse at every wake, useful as a scope trigger. */
-#ifndef STAGE16_MARKER_ENABLE
-#define STAGE16_MARKER_ENABLE 1
+/* 示波器看 PC1，工作指示灯接 PC0。纯电流测量时两项都设为 0。 */
+#ifndef DEMO_MARKER_ENABLE
+#define DEMO_MARKER_ENABLE 1
+#endif
+#ifndef DEMO_LED_DEBUG_ENABLE
+#define DEMO_LED_DEBUG_ENABLE 1
 #endif
 
-/* Keep the marker intentionally visible on a seconds/div scope view.
- * Disable STAGE16_MARKER_ENABLE for final clean-current measurement. */
-#ifndef STAGE16_MARKER_PULSE_LOOPS
-#define STAGE16_MARKER_PULSE_LOOPS 200000u
+#if (DEMO_MARKER_ENABLE || DEMO_LED_DEBUG_ENABLE) && MOTE_SLOTS < 2
+#error "The scope marker uses a second slot"
 #endif
 
-/* Diagnostic mode: blink the active-low PC0 LED at every wake so the 2s
- * schedule is unambiguous. Set this to 0 for final clean-current measurement. */
-#ifndef STAGE16_LED_DEBUG_ENABLE
-#define STAGE16_LED_DEBUG_ENABLE 1
-#endif
+enum { EVT_WAKE, EVT_CLEAR };
 
-enum {
-    EVT_WAKE = 0,
-};
-
-static mote_timer_t wake_timer;
 static volatile uint32_t s_wake_count;
-
-void mote_port_systick_handler(void);
-void SysTick_Handler(void) __attribute__((interrupt("WCH-Interrupt-fast")));
-
-void SysTick_Handler(void)
-{
-    mote_port_systick_handler();
-}
 
 static void uart_putc(char c)
 {
@@ -129,7 +99,7 @@ static void quiet_pins_after_boot(void)
 
     /* PC0 analog input in clean mode; keep it as output-high in diagnostic mode
      * so the wake handler can emit a visible active-low LED pulse. */
-#if STAGE16_LED_DEBUG_ENABLE
+#if DEMO_LED_DEBUG_ENABLE
     GPIOC->CFGLR &= ~(0xFu << 0);
     GPIOC->CFGLR |= (0x1u << 0);
     GPIOC->OUTDR |= GPIO_Pin_0;
@@ -138,80 +108,73 @@ static void quiet_pins_after_boot(void)
 #endif
 
     /* Keep PC1 as output only when marker is enabled. */
-#if STAGE16_MARKER_ENABLE
+#if DEMO_MARKER_ENABLE
     GPIOC->CFGLR &= ~(0xFu << 4);
     GPIOC->CFGLR |= (0x1u << 4);
 #else
     GPIOC->CFGLR &= ~(0xFu << 4);
-#if !STAGE16_LED_DEBUG_ENABLE
+#if !DEMO_LED_DEBUG_ENABLE
     RCC->APB2PCENR &= (uint32_t)~(RCC_APB2Periph_GPIOC | RCC_APB2Periph_GPIOD);
 #endif
 #endif
 }
 
-static void wake_handler(uint16_t evt, void *param, void *ctx)
+static void wake_handler(mote_t *m, uint16_t evt, void *param, void *ctx)
 {
-    (void)evt;
     (void)param;
     (void)ctx;
-
-    s_wake_count++;
-
-#if STAGE16_MARKER_ENABLE
-    GPIOC->OUTDR |= GPIO_Pin_1;
+    if (evt == EVT_WAKE) {
+        ++s_wake_count;
+#if DEMO_MARKER_ENABLE
+        GPIOC->OUTDR |= GPIO_Pin_1;
 #endif
-#if STAGE16_LED_DEBUG_ENABLE
-    GPIOC->OUTDR &= (uint16_t)~GPIO_Pin_0; /* active-low LED on */
+#if DEMO_LED_DEBUG_ENABLE
+        GPIOC->OUTDR &= (uint16_t)~GPIO_Pin_0;
 #endif
-#if STAGE16_MARKER_ENABLE || STAGE16_LED_DEBUG_ENABLE
-    for (volatile uint32_t i = 0; i < STAGE16_MARKER_PULSE_LOOPS; i++) {
-        __asm volatile ("nop");
+#if DEMO_MARKER_ENABLE || DEMO_LED_DEBUG_ENABLE
+        (void)mote_once(m, 1, EVT_CLEAR, NULL, 10, MOTE_RETRY);
+#else
+        (void)m;
+#endif
+    } else {
+#if DEMO_LED_DEBUG_ENABLE
+        GPIOC->OUTDR |= GPIO_Pin_0;
+#endif
+#if DEMO_MARKER_ENABLE
+        GPIOC->OUTDR &= (uint16_t)~GPIO_Pin_1;
+#endif
     }
-#endif
-#if STAGE16_LED_DEBUG_ENABLE
-    GPIOC->OUTDR |= GPIO_Pin_0; /* LED off */
-#endif
-#if STAGE16_MARKER_ENABLE
-    GPIOC->OUTDR &= (uint16_t)~GPIO_Pin_1;
-#endif
 }
 
-static const mote_evt_entry_t evt_table[] = {
+static const mote_entry_t evt_table[] = {
     [EVT_WAKE] = MOTE_ENTRY(wake_handler, NULL),
+    [EVT_CLEAR] = MOTE_ENTRY(wake_handler, NULL),
 };
 
 int main(void)
 {
-    uint32_t systick_reload;
 
     SystemInit();
     gpio_uart_init();
 
-    uart_puts("\n==== MoteOS CH32V003 Stage16 ====\n");
-    uart_puts("low-power current measurement, tickless + WCH __WFI\n");
+    uart_puts("\n==== MoteOS CH32V003 v2 ====\n");
+    uart_puts("low-power current measurement, tickless + WCH WFE\n");
     uart_puts("boot print only; USART off after this banner\n");
     uart_puts("wake_ms=");
-    uart_put_u32(STAGE16_WAKE_PERIOD_MS);
+    uart_put_u32(DEMO_WAKE_PERIOD_MS);
     uart_puts("; marker_pc1=");
-    uart_put_u32(STAGE16_MARKER_ENABLE);
+    uart_put_u32(DEMO_MARKER_ENABLE);
     uart_puts("; led_debug=");
-    uart_put_u32(STAGE16_LED_DEBUG_ENABLE);
+    uart_put_u32(DEMO_LED_DEBUG_ENABLE);
     uart_puts("\n");
 
-    systick_reload = (SystemCoreClock / 1000u) * MOTE_TICK_MS +
-                     ((SystemCoreClock % 1000u) * MOTE_TICK_MS) / 1000u;
-    if (systick_reload == 0u || SysTick_Config(systick_reload) != 0u) {
-        for (;;) {
-        }
-    }
-
-    mote_init(evt_table, sizeof(evt_table) / sizeof(evt_table[0]));
-    if (mote_timer_start(&wake_timer, EVT_WAKE, NULL,
-                         STAGE16_WAKE_PERIOD_MS, true) != MOTE_OK) {
-        for (;;) {
-        }
-    }
-
     quiet_pins_after_boot();
-    mote_loop();
+    if (SystemCoreClock == MOTE_HZ &&
+        mote_init(&os, evt_table, 2, 0) == MOTE_OK &&
+        mote_every(&os, 0, EVT_WAKE, NULL, DEMO_WAKE_PERIOD_MS, MOTE_DROP) == MOTE_OK &&
+        mote_bind(&os) == MOTE_OK) {
+        NVIC_EnableIRQ(SysTick_IRQn);
+        (void)mote_loop(&os);
+    }
+    for (;;) { }
 }

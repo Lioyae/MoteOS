@@ -56,8 +56,19 @@ static inline uint32_t timer_position(uint32_t span)
 
 static inline void timer_wait(void)
 {
-    /* SDK 的 __WFI 经 WFE 在返回前打开中断。 */
+#ifdef _WFE_
+    /* V003 浅睡：使能 pending 转事件，持锁仅等一次。旧事件最多造成早醒。
+     * 保持中断屏蔽直到重算时基，避免 SDK 双 WFE 清掉刚到达的事件。 */
+    uint32_t saved = NVIC->SCTLR;
+    if (!(saved & (1u << 2))) {
+        NVIC->SCTLR = saved | (1u << 4);
+        WFItoWFE();
+        _WFE_();
+        NVIC->SCTLR = saved;
+    }
+#else
     __WFI();
     (void)irq_save();
+#endif
 }
 #endif

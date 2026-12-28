@@ -109,20 +109,20 @@ int main(void)
     unsigned i;
     T(mote_init(&m, table, 1, 0) == MOTE_OK);
     T(mote_bind(&m) == MOTE_OK && mote_bind(&m) == MOTE_BUSY);
-    advance(600);
+    advance(600 * (C / 1000));
     compare();
     compare();
-    advance_on_read = 650;
+    advance_on_read = 650 * (C / 1000);
     compare();
     mote_systick_irq();
     compare();
     T(mote_once(&m, 0, 0, NULL, 10, MOTE_DROP) == MOTE_OK);
-    expected = 9750;
-    wake = 3000;
+    expected = 10 * C - C / 4;
+    wake = 3 * C;
     T(mote_sleep(&m) == MOTE_OK);
     compare();
-    T(span == 750);
-    expected = 6750;
+    T(span == C - C / 4);
+    expected = 7 * C - C / 4;
     isr_first = true;
     wake = expected;
     T(mote_sleep(&m) == MOTE_OK);
@@ -159,6 +159,9 @@ int main(void)
         }
     }
     T(!overrun);
+    /* 外部 IRQ 先执行、过期的向量随后到达。 */
+    mote_systick_irq();
+    compare();
     advance(2 * span);
     T(overrun);
     mote_unbind();

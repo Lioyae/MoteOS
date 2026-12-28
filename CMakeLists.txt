@@ -9,6 +9,9 @@ endif()
 add_compile_options(-Wall -Wextra -Werror -pedantic -Wvla)
 enable_testing()
 
+add_executable(abi_model tests/rv32e/arithmetic.c tests/rv32e/check.c)
+add_test(NAME abi_model COMMAND abi_model)
+
 function(host name)
   add_library(mote_${name} STATIC moteos/src/mote.c moteos/port/host/host.c)
   target_include_directories(mote_${name} PUBLIC moteos/include moteos/port/host PRIVATE moteos/port)
@@ -24,7 +27,29 @@ host(max MOTE_QUEUE=255 MOTE_SLOTS=16)
 host(min MOTE_QUEUE=1 MOTE_SLOTS=1)
 host(no_mail MOTE_MAIL=0)
 host(tickless MOTE_TICKLESS=1)
+host(small MOTE_QUEUE=3 MOTE_SLOTS=4 MOTE_MAIL=0)
 
+# 指定新目标时，故意用非法配置编译。正常构建不会生成这些目标。
+function(reject name definition)
+  add_library(${name} OBJECT EXCLUDE_FROM_ALL moteos/src/mote.c)
+  target_compile_definitions(${name} PRIVATE ${definition})
+  target_include_directories(${name} PRIVATE moteos/include moteos/port)
+  add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target ${name})
+  set_tests_properties(${name} PROPERTIES WILL_FAIL TRUE RUN_SERIAL TRUE)
+endfunction()
+
+reject(queue_zero MOTE_QUEUE=0)
+reject(queue_over MOTE_QUEUE=256)
+reject(slots_zero MOTE_SLOTS=0)
+reject(slots_over MOTE_SLOTS=17)
+reject(invalid_mail MOTE_MAIL=2)
+reject(invalid_tickless MOTE_TICKLESS=2)
+
+
+add_executable(clock_48mhz tests/clock/model.c moteos/port/mote_port.c moteos/src/mote.c)
+target_include_directories(clock_48mhz PRIVATE tests/clock moteos/include moteos/port)
+target_compile_definitions(clock_48mhz PRIVATE MOTE_HZ=48000000u MOTE_TICKLESS=1)
+add_test(NAME clock_48mhz COMMAND clock_48mhz)
 
 add_executable(clock_model tests/clock/model.c moteos/port/mote_port.c moteos/src/mote.c)
 target_include_directories(clock_model PRIVATE tests/clock moteos/include moteos/port)

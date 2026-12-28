@@ -1,11 +1,19 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "mote_hal.h"
+#include "mote_port.h"
 #include "mote_systick.h"
 
 #ifndef MOTE_HZ
 #error "Define MOTE_HZ to the counter frequency"
 #endif
 #define CYCLES (MOTE_HZ / 1000u)
+/* 由板级最坏中断延迟与停表耗时决定。不能保证服务时退回普通一拍。 */
+#ifndef MOTE_MIN_CYCLES
+#define MOTE_MIN_CYCLES 2u
+#endif
+#if MOTE_MIN_CYCLES < 2 || MOTE_MIN_CYCLES > CYCLES
+#error "Invalid minimum service interval"
+#endif
 #if MOTE_HZ > 0xffffffffu || MOTE_HZ % 1000u || CYCLES < 2 || CYCLES > MOTE_MAX_CYCLES
 #error "Invalid counter frequency"
 #endif
@@ -33,6 +41,7 @@ void mote_unlock(mote_t *m, uint32_t saved)
 
 void mote_sync(mote_t *m)
 {
+#if MOTE_TICKLESS
     uint32_t pos, elapsed, span = m->clock.span;
     bool wrapped;
     if (!span) {
@@ -53,13 +62,21 @@ void mote_sync(mote_t *m)
     elapsed += m->clock.fraction;
     m->now += elapsed / CYCLES;
     m->clock.fraction = elapsed % CYCLES;
+#else
+    /* 固定拍永远不切换计数段。未满毫秒的周期保留在硬件计数寄存器。 */
+    if (m->clock.span && timer_wrap()) {
+        ++m->now;
+    }
+#endif
 }
 
 static void arm(mote_t *m, uint32_t cycles)
 {
     timer_clear();
     m->clock.span = cycles;
+#if MOTE_TICKLESS
     m->clock.position = 0;
+#endif
     timer_start(cycles);
 }
 
@@ -127,8 +144,8 @@ static bool rearm(mote_t *m, uint32_t ms)
         ms = 1;
     }
     cycles = ms * CYCLES - m->clock.fraction;
-    arm(m, cycles < 2 ? CYCLES : cycles);
-    return cycles >= 2 && m->now == before;
+    arm(m, cycles < MOTE_MIN_CYCLES ? CYCLES : cycles);
+    return cycles >= MOTE_MIN_CYCLES && m->now == before;
 }
 #endif
 

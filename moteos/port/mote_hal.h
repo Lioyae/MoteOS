@@ -1,7 +1,6 @@
 #ifndef MOTE_HAL_H
 #define MOTE_HAL_H
 #include "mote_storage.h"
-#include "mote_port.h"
 
 /* 每次进入返回旧屏蔽值。sync/wait 均在锁内，wait 返回时仍持锁。 */
 uint32_t mote_lock(mote_t *m);

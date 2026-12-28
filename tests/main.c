@@ -234,6 +234,8 @@ static void mail(void)
     uint8_t len;
     mote_entry_t bad[] = {{receive, NULL, &box}, {receive, NULL, &box}};
     reset(0);
+    T(mote_send(&a, 0, payload, 1) == MOTE_PARAM);
+    T(mote_receive(&a, 0, payload, 1, &len) == MOTE_PARAM);
     T(mote_init(&a, bad, 2, 0) == MOTE_PARAM);
     box.entries = 1;
     T(mote_init(&a, table, 4, 0) == MOTE_PARAM);
@@ -260,6 +262,18 @@ static void mail(void)
     OK(mote_poll(&a));
     T(seen[0] == 123 && !box.count);
 
+    /* 第二封与第一封分开通知。短目标重试不丢数据。 */
+#if MOTE_QUEUE > 1
+    reset(0);
+    payload[0] = 7;
+    OK(mote_send(&a, 3, payload, 1));
+    payload[0] = 8;
+    OK(mote_send(&a, 3, payload, 1));
+    OK(mote_poll(&a));
+    T(box.count == 1 && seen[0] == 7);
+    OK(mote_poll(&a));
+    T(!box.count && seen[1] == 8);
+#endif
     box.depth = 1;
     reset(0);
     OK(mote_send(&a, 3, payload, 1));
@@ -286,12 +300,170 @@ static void mail(void)
 }
 #endif
 
+static void signal_event(mote_t *m)
+{
+    T(mote_host.mask);
+    OK(mote_post(m, 0, &args[42]));
+}
+
+static void deadlines(void)
+{
+    reset(0);
+    mote_host.wake = signal_event;
+    OK(mote_sleep(&a));
+    T(mote_sleep(&a) == MOTE_BUSY);
+    OK(mote_poll(&a));
+    T(seen[0] == 42);
+    OK(mote_once(&a, 0, 0, NULL, 1, MOTE_DROP));
+    mote_advance(&a, 1);
+    T(mote_sleep(&a) == MOTE_BUSY);
+    OK(mote_cancel(&a, 0));
+    OK(mote_once(&a, 0, 0, NULL, 2, MOTE_DROP));
+    OK(mote_once(&a, 0, 1, &args[3], 3, MOTE_DROP));
+    due(3);
+    mote_advance(&a, 3);
+    OK(mote_poll(&a));
+    T(seen[1] == 3);
+#if MOTE_SLOTS >= 4 && MOTE_QUEUE >= 3
+    reset(0);
+    OK(mote_once(&a, 2, 0, &args[2], 1, MOTE_DROP));
+    OK(mote_once(&a, 1, 0, &args[1], 1, MOTE_DROP));
+    OK(mote_once(&a, 0, 0, &args[0], 2, MOTE_DROP));
+    mote_advance(&a, 9);
+    OK(mote_once(&a, 3, 0, NULL, INT32_MAX, MOTE_DROP));
+    due(0);
+    OK(mote_poll(&a));
+    OK(mote_poll(&a));
+    OK(mote_poll(&a));
+    T(seen[0] == 1 && seen[1] == 2 && seen[2] == 0);
+    due(INT32_MAX);
+#endif
+}
+
+static void overflow(mote_t *m)
+{
+    T(!mote_host.mask);
+    T(mote_post(m, 0, NULL) == MOTE_FULL);
+}
+
+static void losses(mote_t *m, uint32_t total, uint32_t batch, uint16_t id, void *ctx)
+{
+    T(!mote_host.mask && ctx == m && id == 0);
+    T(total == 0 && batch == 0);
+    ++reports;
+}
+
+static void observability(void)
+{
+    reset(0);
+    fill();
+    OK(mote_hook(&a, losses, &a));
+    a.total = a.batch = UINT32_MAX;
+    mote_host.at = mote_host.unlocks + 1;
+    mote_host.pending = overflow;
+    T(mote_sleep(&a) == MOTE_BUSY);
+    T(!reports);
+    OK(mote_poll(&a));
+    T(reports == 1);
+    OK(mote_hook(&a, NULL, NULL));
+    reset(0);
+    OK(mote_every(&a, 0, 0, NULL, 5, MOTE_LATEST));
+    OK(mote_restart(&a, 0, 7));
+    mote_advance(&a, 35);
+    OK(mote_poll(&a));
+    due(7);
+    OK(mote_stop(&a, 0));
+    T(mote_stop(&a, 0) == MOTE_NOT_FOUND);
+}
+
+/* 线性数组作独立 FIFO 参照，ISR 直接插入最外层解锁点。 */
+static unsigned count;
+static int model[MOTE_QUEUE];
+static uint16_t ids[MOTE_QUEUE];
+
+static void produce(mote_t *m, unsigned id, int value, bool replace)
+{
+    unsigned i = count;
+    mote_status_t result = replace ? mote_replace(m, id, &args[value])
+                                   : mote_post(m, id, &args[value]);
+    if (replace) {
+        while (i && ids[i - 1] != id) {
+            --i;
+        }
+        if (i) {
+            T(result == MOTE_OK);
+            model[i - 1] = value;
+            return;
+        }
+    }
+    if (count == MOTE_QUEUE) {
+        T(result == MOTE_FULL);
+    } else {
+        T(result == MOTE_OK);
+        ids[count] = (uint16_t)id;
+        model[count++] = value;
+    }
+}
+
+static void producer_irq(mote_t *m)
+{
+    produce(m, 0, 299, false);
+}
+
+static void trace(uint32_t seed)
+{
+    unsigned i;
+    reset(0);
+    count = 0;
+    for (i = 0; i < 4000; ++i) {
+        seed = seed * 1664525u + 1013904223u;
+        if (seed & 0x4000u) {
+            if (seed & 0x1000u) {
+                mote_host.at = mote_host.unlocks + 1;
+                mote_host.pending = producer_irq;
+            }
+            calls = 0;
+            if (!count && !mote_host.pending) {
+                T(mote_poll(&a) == MOTE_EMPTY);
+            } else {
+                OK(mote_poll(&a));
+                T(calls == 1 && count && seen[0] == model[0]);
+                --count;
+                memmove(model, model + 1, count * sizeof *model);
+                memmove(ids, ids + 1, count * sizeof *ids);
+            }
+        } else {
+            produce(&a, seed & 1u, (int)((seed >> 8) % 299), (seed & 2u) != 0);
+        }
+    }
+}
+
 int main(void)
 {
     unsigned i;
     for (i = 0; i < 300; ++i) {
         args[i] = (int)i;
     }
+    for (i = 1; i <= 3; ++i) {
+        trace(i);
+    }
+    if (getenv("MOTE_TEST_SEED")) {
+        trace((uint32_t)strtoul(getenv("MOTE_TEST_SEED"), NULL, 10));
+    }
+    T(mote_init(NULL, NULL, 0, 0) == MOTE_PARAM);
+    T(mote_init(&a, NULL, 1, 0) == MOTE_PARAM);
+    OK(mote_init(&a, NULL, 0, 0));
+    T(mote_post(&a, 0, NULL) == MOTE_PARAM);
+    T(mote_now(NULL, NULL) == MOTE_PARAM);
+    T(mote_next(&a, NULL) == MOTE_PARAM);
+    T(mote_poll(NULL) == MOTE_PARAM);
+    T(mote_hook(NULL, NULL, NULL) == MOTE_PARAM);
+    T(mote_drops(&a, NULL) == MOTE_PARAM);
+    T(mote_loop(NULL) == MOTE_PARAM);
+    T(mote_sleep(NULL) == MOTE_PARAM);
+    T(mote_stop(&a, MOTE_SLOTS) == MOTE_PARAM);
+    deadlines();
+    observability();
     fifo();
     schedules();
     interleave();

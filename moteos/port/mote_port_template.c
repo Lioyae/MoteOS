@@ -1,5 +1,6 @@
 /* 自定义端口示意。板级提供 mote_port.h，声明下列 board_* 函数。 */
 #include "mote_hal.h"
+#include "mote_port.h"
 
 uint32_t mote_lock(mote_t *m)
 {

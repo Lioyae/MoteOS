@@ -1,18 +1,19 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "mote_hal.h"
 
-static bool registered(const mote_t *m, uint16_t id)
+static const mote_entry_t *lookup(const mote_t *m, uint16_t id)
 {
-    return m && id < m->size && m->table[id].handler;
+    return m && id < m->size && m->table[id].handler ? &m->table[id] : NULL;
 }
 
 static bool ordinary(const mote_t *m, uint16_t id)
 {
-    return registered(m, id)
+    const mote_entry_t *e = lookup(m, id);
 #if MOTE_MAIL
-        && !m->table[id].box
+    return e && !e->box;
+#else
+    return e != NULL;
 #endif
-        ;
 }
 
 static bool failed(const mote_t *m)
@@ -27,14 +28,14 @@ static bool failed(const mote_t *m)
 
 mote_status_t mote_init(mote_t *m, const mote_entry_t *table, uint16_t n, uint32_t start)
 {
-    uint16_t i;
+    size_t i;
     if (!m || (n && !table)) {
         return MOTE_PARAM;
     }
 #if MOTE_MAIL
     for (i = 0; i < n; ++i) {
         mote_box_t *b = table[i].box;
-        uint16_t j;
+        size_t j;
         if (!b) {
             continue;
         }
@@ -54,31 +55,41 @@ mote_status_t mote_init(mote_t *m, const mote_entry_t *table, uint16_t n, uint32
             table[i].box->head = table[i].box->count = 0;
         }
     }
-    m->fault = false;
-    m->receiving = NULL;
 #endif
-    for (i = 0; i < MOTE_SLOTS; ++i) {
-        m->slots[i].active = 0;
+    for (i = 0; i < sizeof *m; ++i) {
+        ((unsigned char *)m)[i] = 0;
     }
     m->table = table;
     m->size = n;
-    m->head = m->count = m->pending = m->driving = 0;
     m->now = start;
-    m->total = m->batch = 0;
     m->hook = NULL;
-    m->clock.span = m->clock.position = m->clock.fraction = 0;
+#if MOTE_MAIL
+    m->receiving = NULL;
+#endif
     return MOTE_OK;
 }
 
 /* head + offset 至多跨一圈，窄化放在回绕之后。 */
-static uint8_t index_at(unsigned pos, unsigned limit)
+#if MOTE_MAIL || (MOTE_QUEUE & (MOTE_QUEUE - 1))
+static unsigned index_at(unsigned pos, unsigned limit)
 {
-    return (uint8_t)(pos >= limit ? pos - limit : pos);
+    return pos >= limit ? pos - limit : pos;
+}
+
+#endif
+
+static uint8_t queue_index(unsigned pos)
+{
+#if (MOTE_QUEUE & (MOTE_QUEUE - 1)) == 0
+    return pos & (MOTE_QUEUE - 1);
+#else
+    return index_at(pos, MOTE_QUEUE);
+#endif
 }
 
 static void append(mote_t *m, uint16_t id, void *arg)
 {
-    mote_event_t *e = &m->queue[index_at(m->head + m->count, MOTE_QUEUE)];
+    mote_event_t *e = &m->queue[queue_index(m->head + m->count)];
     CHECK(m->count < MOTE_QUEUE);
     e->arg = arg;
     e->id = id;
@@ -101,7 +112,7 @@ static mote_status_t enqueue(mote_t *m, uint16_t id, void *arg, unsigned policy)
     unsigned left;
     if (policy == MOTE_LATEST) {
         for (left = m->count; left; --left) {
-            mote_event_t *e = &m->queue[index_at(m->head + left - 1, MOTE_QUEUE)];
+            mote_event_t *e = &m->queue[queue_index(m->head + left - 1)];
             if (e->id == id) {
                 e->arg = arg;
                 return MOTE_OK;
@@ -184,10 +195,11 @@ static void copy_bytes(uint8_t *dst, const uint8_t *src, unsigned len)
 
 mote_status_t mote_send(mote_t *m, uint16_t id, const void *src, size_t len)
 {
+    const mote_entry_t *entry = lookup(m, id);
     mote_box_t *b;
     uint32_t key;
     mote_status_t result = MOTE_OK;
-    if (!registered(m, id) || !(b = m->table[id].box) || !src || !len || len > b->width) {
+    if (!entry || !(b = entry->box) || !src || !len || len > b->width) {
         return MOTE_PARAM;
     }
     key = mote_lock(m);
@@ -208,10 +220,11 @@ mote_status_t mote_send(mote_t *m, uint16_t id, const void *src, size_t len)
 
 mote_status_t mote_receive(mote_t *m, uint16_t id, void *dst, size_t cap, uint8_t *len)
 {
+    const mote_entry_t *entry = lookup(m, id);
     mote_box_t *b;
     uint32_t key;
     mote_status_t result = MOTE_OK;
-    if (!registered(m, id) || !(b = m->table[id].box) || !dst || !len) {
+    if (!entry || !(b = entry->box) || !dst || !len) {
         return MOTE_PARAM;
     }
     key = mote_lock(m);
@@ -429,7 +442,7 @@ mote_status_t mote_poll(mote_t *m)
         return MOTE_PARAM;
     }
     key = mote_lock(m);
-    result = claim(m);
+    result = key ? MOTE_BUSY : claim(m);
     mote_unlock(m, key);
     if (result != MOTE_OK) {
         return result;
@@ -450,7 +463,7 @@ mote_status_t mote_poll(mote_t *m)
         mote_event_t e = m->queue[m->head];
         const mote_entry_t *entry = &m->table[e.id];
         --m->count;
-        m->head = index_at(m->head + 1, MOTE_QUEUE);
+        m->head = queue_index(m->head + 1);
 #if MOTE_MAIL
         m->receiving = entry->box;
 #endif
