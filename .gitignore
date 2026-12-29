@@ -3,5 +3,6 @@ build*/
 *.o
 *.exe
 
-# 本地文档站工作副本不入库
+# 本地文档站工作副本与虚拟环境不入库
 moteos_docs/
+.venv-docs/
