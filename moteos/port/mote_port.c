@@ -133,19 +133,23 @@ void MOTE_VECTOR SysTick_Handler(void)
 #define LIMIT (MOTE_MAX_CYCLES < SAFE_LIMIT ? MOTE_MAX_CYCLES : SAFE_LIMIT)
 #define CAP (LIMIT / CYCLES)
 
-static bool rearm(mote_t *m, uint32_t ms)
+static bool arm_sleep(mote_t *m, uint32_t ms)
 {
     uint32_t before = m->now;
     uint32_t cycles;
     timer_stop();
     mote_sync(m);
     if (m->now != before) {
-        /* 已过毫秒边界，交还前台重新判定。 */
-        ms = 1;
+        arm(m, CYCLES);
+        return false;
     }
     cycles = ms * CYCLES - m->clock.fraction;
-    arm(m, cycles < MOTE_MIN_CYCLES ? CYCLES : cycles);
-    return cycles >= MOTE_MIN_CYCLES && m->now == before;
+    if (cycles < MOTE_MIN_CYCLES) {
+        arm(m, CYCLES);
+        return false;
+    }
+    arm(m, cycles);
+    return true;
 }
 #endif
 
@@ -155,10 +159,12 @@ void mote_wait(mote_t *m, uint32_t remaining)
         return;
     }
 #if MOTE_TICKLESS
-    if (rearm(m, remaining > CAP ? CAP : remaining)) {
+    if (arm_sleep(m, remaining > CAP ? CAP : remaining)) {
         timer_wait();
+        timer_stop();
+        mote_sync(m);
+        arm(m, CYCLES);
     }
-    rearm(m, 1);
 #else
     (void)remaining;
     timer_wait();

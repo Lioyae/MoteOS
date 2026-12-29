@@ -121,7 +121,7 @@ int main(void)
     wake = 3 * C;
     T(mote_sleep(&m) == MOTE_OK);
     compare();
-    T(span == C - C / 4);
+    T(span == C);
     expected = 7 * C - C / 4;
     isr_first = true;
     wake = expected;
@@ -146,12 +146,25 @@ int main(void)
     compare();
     T(mote_poll(&m) == MOTE_OK);
 
+    T(mote_once(&m, 0, 0, NULL, 10, MOTE_DROP) == MOTE_OK);
+    expected = 10 * C;
+    wake = 2 * C - 3;
+    T(mote_sleep(&m) == MOTE_OK);
+    T(span == C);
+    compare();
+    T(m.clock.fraction == C - 3);
+    advance(C);
+    mote_systick_irq();
+    compare();
+    T(mote_cancel(&m, 0) == MOTE_OK);
+
     for (i = 0; i < 4000; ++i) {
         advance((i * 7919u) % span);
         compare();
         expected = 349 * C - (uint32_t)(cycles % C);
         wake = (i * 8011u) % expected;
         T(mote_sleep(&m) == MOTE_OK);
+        T(span == C);
         compare();
         if (i % 3 == 0) {
             mote_systick_irq();

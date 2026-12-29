@@ -18,14 +18,14 @@
 
 1. 保持生产中断关闭。确定启动代码的时钟和栈，调用系统时钟更新函数，确认处理器计数频率与全工程宏 `MOTE_HZ` 一致。它必须为 1000 的整数倍，一拍至少 2 个周期。
 2. 静态分配实例及邮箱，调用 init，注册计划。调用 `mote_bind(&os)` 时驱动停止旧拍、清设备和挂起标志并装载第一拍。物理时基只绑定一个实例，重复绑定返回 MOTE_BUSY。CH32V 再调用 `NVIC_EnableIRQ(SysTick_IRQn)`。初始化外设后使能业务 IRQ，进入前台循环。
-3. 核查映射文件和最终向量表的入口地址。端口默认提供 ARM 弱、WCH 强 `SysTick_Handler`。若启动文件已有弱别名、工程已有强入口或板厂需要专用中断属性，定义 `MOTE_VECTOR_ENABLE=0`，由应用唯一的 SysTick 入口调用一次 `mote_systick_irq()`。处理器入口的中断 ABI 与启动代码须相符。WCH 默认普通 machine，厂商 fast 工具链按对应启动文件覆盖 `MOTE_VECTOR`。旧工程中其他 tick 增量、SysTick_Config 和读取 COUNTFLAG 的调试代码都要撤掉。
+3. 核查映射文件和最终向量表的入口地址。ARM 和 WCH 端口默认均提供强 `SysTick_Handler`，可直接覆盖启动文件的弱别名。若工程已有自有强入口或板厂需要专用中断属性，定义 `MOTE_VECTOR_ENABLE=0`（由应用唯一的 SysTick 入口调用一次 `mote_systick_irq()`），或按需覆盖 `MOTE_VECTOR`。处理器入口的中断 ABI 与启动代码须相符。WCH 默认普通 machine，厂商 fast 工具链按对应启动文件覆盖 `MOTE_VECTOR`。旧工程中其他 tick 增量、SysTick_Config 和读取 COUNTFLAG 的调试代码都要撤掉。
 4. 停机先禁止生产者、等待处理器退出，调用 `mote_unbind()` 完成末次入账，清掉旧路由。变频、重启或切换实例时重新验证分频和首拍。时钟未绑定时该实例的硬件时间不走。
 
 板级中断只做最短处理，例如读出 UART 数据寄存器，将字节用 send 交给专属邮箱。邮箱回调一次拿一封。串口演示等待发送寄存器就绪，量产高波特率场景应对发送等待设独立预算，并通过 TX 中断管理输出。
 
 ## 端口的四个操作
 
-- `mote_lock` 返回进入前的屏蔽值，零表示已开中断。`mote_unlock` 精确恢复。两者提供编译器屏障。Cortex-M 用 PRIMASK，WCH 保存 mstatus 的 0x88 位组。只允许可被此锁屏蔽的生产者；NMI 和故障入口不调用内核。
+- `mote_lock` 返回进入前的屏蔽值，零表示已开中断。`mote_unlock` 精确恢复。两者提供编译器屏障。Cortex-M 用 PRIMASK，WCH 编码保存 mstatus 的 0x88 位组（开中断返回零）。只允许可被此锁屏蔽的生产者；NMI 和故障入口不调用内核。
 - `mote_sync` 在锁内把可以观测的硬件进度推进到当前实例。固定拍按读取并确认的回绕标志记一毫秒，余数一直留在计数器里。tickless 每次读取标志、位置、标志，第二次见跨界就重取位置。对比已结算位置，先合并周期余数，再用 32 位商余转换。旧 IRQ 在计数未动时增量为零。
 - `mote_wait` 进入和退出均持锁。等待前队列为空、无未报丢弃且最近计划未到。ARM 在 PRIMASK 下执行 DSB、WFI、ISB。CH32V003 在本次 SDK 上使用浅睡 pending 转事件和单次 WFE，恢复原控制字，允许旧事件导致早醒。SDK 的 WFE 代码位于 .highcode，启动文件必须完成复制。禁用深睡。未提供该宏时走 SDK 的 __WFI 后再次屏蔽，允许 ISR 先运行。保持计数器和唤醒源可用。移植其他型号时先复核等待序列。
 - 开启 `MOTE_ASSERT=1` 时实现 `mote_assert_fail`，默认板级实现停在故障点。Host 断言会 abort。

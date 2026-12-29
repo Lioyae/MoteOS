@@ -135,7 +135,7 @@ for arch, tool, abi in boards:
                 raise RuntimeError(tag + " RAM >= 512 B")
             link(tag, tool, flags, objects, ["-Wl,-e,main"])
     if arch == "cm3" and args.st:
-        board_flags = boards[1][2] + ["-Imoteos/port/cm3", "-DMOTE_HZ=72000000u"] + includes(args.st)
+        board_flags = boards[1][2] + ["-Imoteos/port/cm3", "-DMOTE_HZ=8000000u"] + includes(args.st)
         app, _ = compile_one("stm32f103", arm, board_flags + modes["tickless"], "examples/stm32f103/main.c")
         system = vendor(arm, board_flags + ["-DSTM32F103xB"], args.st, "system_stm32f1xx.c")
         systick, _ = compile_one("stm32f103-port", arm, board_flags + modes["tickless"], port)

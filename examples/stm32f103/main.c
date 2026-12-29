@@ -7,8 +7,8 @@
 static mote_t os;
 
 enum { EVT_LED, EVT_UART, EVT_HEART };
-static uint8_t bytes[32], lengths[32];
-static mote_box_t uart_mb = {bytes, lengths, sizeof bytes, sizeof lengths, 32, 1, 0, 0};
+static uint8_t bytes[MOTE_QUEUE], lengths[MOTE_QUEUE];
+static mote_box_t uart_mb = {bytes, lengths, sizeof bytes, sizeof lengths, MOTE_QUEUE, 1, 0, 0};
 
 static void led_handler(mote_t *m, uint16_t evt, void *param, void *ctx)
 {
@@ -61,6 +61,7 @@ static void gpio_init(void)
 int main(void)
 {
     SystemInit();
+    SystemCoreClockUpdate();
     if (SystemCoreClock != MOTE_HZ ||
         mote_init(&os, events, 3, 0) != MOTE_OK ||
         mote_every(&os, 0, EVT_LED, NULL, 500, MOTE_DROP) != MOTE_OK ||

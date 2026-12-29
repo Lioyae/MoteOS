@@ -2,7 +2,9 @@
 #define MOTE_PORT_H
 #include <stdint.h>
 #define MOTE_MAX_CYCLES 16777216u
-#define MOTE_VECTOR __attribute__((weak))
+#ifndef MOTE_VECTOR
+#define MOTE_VECTOR
+#endif
 #define SYSTICK_REG(n) (*(volatile uint32_t *)(0xe000e010u + (n)))
 #define SYSTICK_CTRL SYSTICK_REG(0)
 #define SYSTICK_LOAD SYSTICK_REG(4)

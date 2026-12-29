@@ -13,12 +13,13 @@ static inline uint32_t irq_save(void)
 {
     uint32_t old;
     __asm__ volatile("csrrc %0, mstatus, %1\n fence.i" : "=r"(old) : "r"(0x88) : "memory");
-    return old & 0x88;
+    return (old & 0x08u) ? 0u : (0x08u | (old & 0x80u));
 }
 
 static inline void irq_restore(uint32_t key)
 {
-    __asm__ volatile("csrs mstatus, %0" : : "r"(key) : "memory");
+    uint32_t bits = key ? (key & 0x80u) : 0x88u;
+    __asm__ volatile("csrs mstatus, %0" : : "r"(bits) : "memory");
 }
 
 static inline void timer_stop(void)
